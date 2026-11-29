@@ -152,6 +152,33 @@
     resetSelection();
   };
 
+  const setArchived = async (items: EntitySummary[], archived: boolean) => {
+    // Process items sequentially to avoid database locking issues with concurrent write transactions
+    let failed = false;
+    for (const item of items) {
+      if (item.archived === archived) {
+        continue;
+      }
+      const { error } = await api.items.patch(item.id, { id: item.id, archived });
+      if (error) {
+        failed = true;
+        console.error(error);
+      }
+    }
+
+    if (failed) {
+      toast.error(t("components.item.view.table.dropdown.error_archiving"));
+    } else {
+      toast.success(
+        archived
+          ? t("components.item.view.table.dropdown.archive_success")
+          : t("components.item.view.table.dropdown.unarchive_success")
+      );
+    }
+
+    resetSelection();
+  };
+
   const duplicateItems = async (ids: string[]) => {
     // Process items sequentially to avoid database locking issues
     // SQLite (and other single-writer databases) can experience lock contention
@@ -290,6 +317,26 @@
         }}
       </DropdownMenuItem>
       <!-- delete -->
+      <DropdownMenuItem
+        v-if="multi ? multi.items.some(row => !row.original.archived) : !item!.archived"
+        @click="setArchived(multi ? multi.items.map(row => row.original) : [item!], true)"
+      >
+        {{
+          multi
+            ? t("components.item.view.table.dropdown.archive_selected")
+            : t("components.item.view.table.dropdown.archive_item")
+        }}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        v-if="multi ? multi.items.some(row => row.original.archived) : item!.archived"
+        @click="setArchived(multi ? multi.items.map(row => row.original) : [item!], false)"
+      >
+        {{
+          multi
+            ? t("components.item.view.table.dropdown.unarchive_selected")
+            : t("components.item.view.table.dropdown.unarchive_item")
+        }}
+      </DropdownMenuItem>
       <DropdownMenuItem @click="deleteItems(multi ? multi.items.map(row => row.original.id) : [item!.id])">
         {{
           multi
