@@ -428,6 +428,35 @@ func TestEntityRepository_Patch_RejectsNonFiniteQuantity(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid quantity: must be a finite number")
 }
 
+func TestEntityRepository_Patch_Archived(t *testing.T) {
+	ctx := context.Background()
+	e := useEntities(t, 1)[0]
+	require.False(t, e.Archived)
+
+	archived := true
+	err := tRepos.Entities.Patch(ctx, tGroup.ID, e.ID, EntityPatch{ID: e.ID, Archived: &archived})
+	require.NoError(t, err)
+	got, err := tRepos.Entities.GetOneByGroup(ctx, tGroup.ID, e.ID)
+	require.NoError(t, err)
+	assert.True(t, got.Archived)
+
+	// A patch that does not set archived leaves it alone.
+	quantity := 3.0
+	err = tRepos.Entities.Patch(ctx, tGroup.ID, e.ID, EntityPatch{ID: e.ID, Quantity: &quantity})
+	require.NoError(t, err)
+	got, err = tRepos.Entities.GetOneByGroup(ctx, tGroup.ID, e.ID)
+	require.NoError(t, err)
+	assert.True(t, got.Archived)
+	assert.InDelta(t, 3.0, got.Quantity, 0)
+
+	archived = false
+	err = tRepos.Entities.Patch(ctx, tGroup.ID, e.ID, EntityPatch{ID: e.ID, Archived: &archived})
+	require.NoError(t, err)
+	got, err = tRepos.Entities.GetOneByGroup(ctx, tGroup.ID, e.ID)
+	require.NoError(t, err)
+	assert.False(t, got.Archived)
+}
+
 func TestEntityRepository_CreateFromTemplate_RejectsNonFiniteQuantity(t *testing.T) {
 	containerET := useContainerEntityType(t)
 

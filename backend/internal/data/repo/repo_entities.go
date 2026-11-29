@@ -154,6 +154,7 @@ type (
 	EntityPatch struct {
 		ID           uuid.UUID   `json:"id"`
 		Quantity     *float64    `json:"quantity,omitempty" extensions:"x-nullable,x-omitempty"`
+		Archived     *bool       `json:"archived,omitempty" extensions:"x-nullable,x-omitempty"`
 		ImportRef    *string     `json:"-"                  extensions:"x-nullable,x-omitempty"`
 		ParentID     uuid.UUID   `json:"parentId"           extensions:"x-nullable,x-omitempty"`
 		LocationID   uuid.UUID   `json:"locationId"         extensions:"x-nullable,x-omitempty"`
@@ -2061,6 +2062,7 @@ func (r *EntityRepository) Patch(ctx context.Context, gid, id uuid.UUID, data En
 			attribute.String("entity.id", id.String()),
 			attribute.Bool("patch.import_ref.set", data.ImportRef != nil),
 			attribute.Bool("patch.quantity.set", data.Quantity != nil),
+			attribute.Bool("patch.archived.set", data.Archived != nil),
 			attribute.Bool("patch.parent_id.set", data.ParentID != uuid.Nil),
 			attribute.Bool("patch.entity_type_id.set", data.EntityTypeID != uuid.Nil),
 			attribute.Bool("patch.tag_ids.set", data.TagIDs != nil),
@@ -2117,6 +2119,10 @@ func (r *EntityRepository) Patch(ctx context.Context, gid, id uuid.UUID, data En
 		}
 
 		q.SetQuantity(*data.Quantity)
+	}
+
+	if data.Archived != nil {
+		q.SetArchived(*data.Archived)
 	}
 
 	switch {
