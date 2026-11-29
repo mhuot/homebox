@@ -1,0 +1,120 @@
+name: Fork build
+
+# This fork only (mhuot/homebox): builds the patched Homebox image from the
+# release branch (an upstream release plus this fork's changes), tests it and publishes
+#   ghcr.io/mhuot/homebox-mhuot:<release>-archive, :<release>-archive-<sha> and :deploy.
+# proxmox1 pulls :deploy every hour and deploys it (homebox-deploy.sh, in Mike's notes).
+# Started by Fork sync after it merges a release, by a push to release, or by hand.
+# The file name starts with fork- so it never collides with an upstream workflow.
+
+on:
+  push:
+    branches: [release]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: fork-build
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/homebox-mhuot
+
+jobs:
+  build:
+    if: github.repository == 'mhuot/homebox'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the base is an upstream release
+        id: base
+        run: |
+          base=$(fork/check-base.sh)
+          {
+            echo "base=$base"
+            echo "tag=${base#v}-archive"
+            echo "version=${base}+archive"
+            echo "sha=$(git rev-parse --short HEAD)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building $base plus this fork's changes"
+
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Go tests
+        working-directory: backend
+        run: go test ./...
+
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061
+        with:
+          version: 10
+
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: lts/*
+
+      - name: Frontend lint
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run lint:ci
+
+      - name: Build image
+        run: |
+          docker build \
+            --build-arg VERSION=${{ steps.base.outputs.version }} \
+            --build-arg COMMIT=${{ steps.base.outputs.sha }} \
+            -t "$IMAGE:test" .
+
+      - name: Start the image on a scratch database
+        run: |
+          docker run -d --name hb -p 127.0.0.1:7745:7745 \
+            -e HBOX_OPTIONS_ALLOW_REGISTRATION=true \
+            -e HBOX_AUTH_API_KEY_PEPPER=ci-only-pepper-0123456789abcdef0123456789 \
+            -e "HBOX_DATABASE_SQLITE_PATH=/data/homebox.db?_pragma=busy_timeout=2000&_pragma=journal_mode=WAL&_fk=1&_time_format=sqlite" \
+            --tmpfs /data "$IMAGE:test"
+          for _ in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:7745/api/v1/status >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          echo "Homebox did not start" >&2
+          exit 1
+
+      - name: Archive and unarchive in a browser
+        run: |
+          mkdir -p /tmp/ui-test && cp fork/ui-test.mjs /tmp/ui-test/
+          cd /tmp/ui-test
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright@1.57.0 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+          HB_URL=http://127.0.0.1:7745 EXPECT_VERSION=${{ steps.base.outputs.version }} node ui-test.mjs
+
+      - name: Logs on failure
+        if: failure()
+        run: docker logs hb --tail 80 || true
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish
+        run: |
+          for t in "${{ steps.base.outputs.tag }}" "${{ steps.base.outputs.tag }}-${{ steps.base.outputs.sha }}" deploy; do
+            docker tag "$IMAGE:test" "$IMAGE:$t"
+            docker push -q "$IMAGE:$t"
+          done
+          echo "Published $IMAGE:${{ steps.base.outputs.tag }} and :deploy" >> "$GITHUB_STEP_SUMMARY"
