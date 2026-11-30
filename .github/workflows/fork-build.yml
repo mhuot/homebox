@@ -92,13 +92,13 @@ jobs:
           exit 1
 
       - name: Archive and unarchive in a browser
+        # In Playwright's own image (v1.57.0-noble, pinned by digest): the runner's newer
+        # Ubuntu is not one Playwright can install browser dependencies on.
         run: |
-          mkdir -p /tmp/ui-test && cp fork/ui-test.mjs /tmp/ui-test/
-          cd /tmp/ui-test
-          npm init -y >/dev/null
-          npm install --no-audit --no-fund playwright@1.57.0 >/dev/null
-          npx playwright install --with-deps chromium >/dev/null
-          HB_URL=http://127.0.0.1:7745 EXPECT_VERSION=${{ steps.base.outputs.version }} node ui-test.mjs
+          docker run --rm --network host -v "$PWD/fork:/t:ro" -w /tmp \
+            -e HB_URL=http://127.0.0.1:7745 -e EXPECT_VERSION=${{ steps.base.outputs.version }} -e GITHUB_ACTIONS \
+            mcr.microsoft.com/playwright@sha256:3bed4b1a12f2338642f3d8cba28e291deef3c66bd4a964bbeb3e57bbff511dbd \
+            sh -c 'cp /t/ui-test.mjs . && npm init -y >/dev/null && npm install --no-audit --no-fund -s playwright@1.57.0 && node ui-test.mjs'
 
       - name: Logs on failure
         if: failure()
